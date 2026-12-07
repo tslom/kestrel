@@ -1,0 +1,183 @@
+/* Tiles and the sheet over the room (plan/Tile.jsx, plan/FullView.jsx). Design: DESIGN.md → Tiles. */
+
+:root {
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-soft: cubic-bezier(.24, 1, .32, 1);
+  --m-press: 120ms; --m-small: 300ms; --m-morph: 460ms; --m-reflow: 520ms;
+}
+
+/* ---- the tile ------------------------------------------------------------ */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 14px; }
+.tile {
+  --tone: transparent;
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 150px;
+  padding: 14px 16px 14px; border-radius: 20px; overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper-ink) 3%, var(--paper-raise)), var(--paper-raise));
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--paper-ink) 9%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--paper-ink) 5%, transparent),
+    0 1px 2px color-mix(in srgb, var(--shade) 30%, transparent);
+  transition: transform var(--m-small) var(--spring), box-shadow var(--m-small) var(--spring);
+}
+.tile.you { --tone: var(--needs); }
+.tile.err { --tone: var(--bad); }
+.tile.run { --tone: var(--accent); }
+/* the state as light from the top corner, not a border: it reads from across the room */
+.tile::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: radial-gradient(120% 80% at 0% 0%, color-mix(in srgb, var(--tone) 15%, transparent), transparent 62%);
+  transition: opacity var(--m-small) var(--spring);
+}
+.tile:hover, .tile:focus-within {
+  transform: translateY(-2px);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--paper-ink) 14%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--paper-ink) 7%, transparent),
+    0 10px 28px color-mix(in srgb, var(--shade) 45%, transparent);
+}
+.tile:active:not(:has(.tile-acts:active)) { transform: scale(0.985); transition-duration: var(--m-press); }
+.tile.focus { box-shadow: 0 0 0 2px var(--accent), 0 10px 28px color-mix(in srgb, var(--shade) 45%, transparent); }
+/* the whole tile opens; the ask's buttons sit above this */
+.tile-open {
+  position: absolute; inset: 0; z-index: 1; border: 0; padding: 0; background: none; cursor: pointer; border-radius: inherit;
+}
+.tile-open:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tile > :not(.tile-open) { pointer-events: none; }
+.tile .tile-acts { position: relative; z-index: 2; pointer-events: auto; }
+
+.tile-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tile-name { flex: 1; min-width: 0; font: 500 var(--text-sm) var(--sans); color: var(--paper-mid);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-snoozed { font: var(--text-xs) var(--sans); color: var(--paper-faint); }
+.tile-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); }
+.tile:not(.you, .err, .run) .tile-dot { background: color-mix(in srgb, var(--paper-ink) 14%, transparent); }
+.tile.run .tile-dot { animation: tile-breathe 1.6s var(--spring) infinite; }
+@keyframes tile-breathe { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent); }
+  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 55%, transparent); } }
+
+.tile-fact { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin-top: 12px; }
+.tile-fact b { flex: none; font: 600 34px/1 var(--sans); letter-spacing: -0.03em; color: var(--paper-ink);
+  font-variant-numeric: tabular-nums; }
+.tile-fact span { min-width: 0; font: var(--text-md) var(--sans); color: var(--paper-mid);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-fact span.alone { font: 600 var(--text-lg)/1.25 var(--sans); letter-spacing: -0.015em; color: var(--paper-ink);
+  white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tile-line, .tile-sub { margin: 6px 0 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--text-base)/1.35 var(--sans); }
+.tile-line { color: var(--paper-ink); }
+.tile-sub { margin-top: 2px; color: var(--paper-faint); font-size: var(--text-sm); }
+.tile-ask { display: flex; flex-direction: column; min-width: 0; margin-top: auto; padding-top: 6px; }
+.tile-ask-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.tile-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+.tile-acts .pbtn { height: 26px; border-radius: 13px; padding: 0 11px;
+  background: color-mix(in srgb, var(--paper-ink) 7%, transparent); border-color: transparent; }
+.tile-acts .pbtn.go {
+  background: color-mix(in srgb, var(--tone, var(--accent)) 18%, transparent);
+  border-color: color-mix(in srgb, var(--tone, var(--accent)) 38%, transparent);
+  color: color-mix(in srgb, var(--tone, var(--accent)) 75%, var(--paper-ink));
+}
+.tile:not(.you, .err) .tile-acts .pbtn.go { --tone: var(--accent); }
+.tile-acts .pbtn.ghost { background: none; color: var(--paper-mid); }
+.tile-acts .pbtn.ghost:hover { color: var(--paper-ink); background: color-mix(in srgb, var(--paper-ink) 7%, transparent); }
+.tile-more { font: var(--text-xs) var(--sans); color: var(--paper-faint); }
+
+/* ---- the sheet over the room --------------------------------------------- */
+/* The view floats over the page, under the top bar, above the dock; the scrim is fixed (WebKit drew the nav over a grid one). */
+.sheet-scrim {
+  position: fixed; inset: 0; z-index: 3;
+  background: color-mix(in srgb, var(--shade) 50%, transparent);
+  -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.plan .full-view {
+  grid-area: page; z-index: 4; min-height: 0;
+  margin: var(--under-top, 64px) 0 calc(var(--dock-h, 120px) + 14px);
+  border: 0; border-radius: 24px; overflow: hidden;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--paper-ink) 3%, var(--paper-raise)), var(--paper-raise) 120px);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--paper-ink) 12%, transparent),
+    inset 0 1px 0 color-mix(in srgb, var(--paper-ink) 6%, transparent),
+    0 30px 80px color-mix(in srgb, var(--shade) 60%, transparent);
+  view-transition-name: sheet;
+}
+/* with the console open as a column, the sheet keeps the page and the console keeps its own */
+.plan:has(.plan-stage:not(.peek)) .full-view { margin-bottom: 0; }
+.plan.sheet-up .plan-stage.peek::before { display: none; }
+@media (max-width: 860px) {
+  .plan:has(.plan-stage:not(.peek)) .full-view { grid-column: 1 / -1; z-index: 6; }
+}
+
+/* the head: the open views as one row of pills, close-all at the end */
+.plan .fv-tabs {
+  align-items: center; gap: 6px; padding: 12px 14px 10px 18px; background: none;
+  border-bottom: 0.5px solid color-mix(in srgb, var(--paper-ink) 8%, transparent);
+}
+.plan .fv-tab {
+  height: 28px; padding: 0 6px 0 12px; margin: 0; border: 0; border-radius: 14px;
+  background: color-mix(in srgb, var(--paper-ink) 6%, transparent); font-size: var(--text-sm); color: var(--paper-mid);
+}
+.plan .fv-tab.on { background: color-mix(in srgb, var(--paper-ink) 14%, transparent); color: var(--paper-ink); }
+.plan .fv-tab:only-of-type { background: none; padding-left: 0; font: 700 var(--text-xl) var(--sans);
+  letter-spacing: -0.02em; color: var(--paper-ink); }
+.plan .fv-tab:only-of-type .fv-x { display: none; }
+.plan .fv-back {
+  order: 99; margin: 0 0 0 auto; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 14px;
+  display: inline-grid; place-items: center; background: color-mix(in srgb, var(--paper-ink) 8%, transparent);
+  color: var(--paper-mid);
+}
+.plan .fv-back:hover { color: var(--paper-ink); background: color-mix(in srgb, var(--paper-ink) 14%, transparent); }
+.plan .fv-body { overflow: auto; padding: 4px 18px 24px; }
+.fv-body > .card-sheet-full { display: block; width: max-content; margin: 8px 0 4px auto; }
+
+.cord { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; min-height: 40px; border-radius: 12px; }
+.cord.over { box-shadow: inset 0 0 0 1.5px var(--accent-ink); }
+.cord-stack { position: relative; height: 40px; width: calc(40px + (var(--n) - 1) * 10px);
+  transition: width var(--m-small) var(--spring); }
+.cord:hover .cord-stack, .cord-stack:focus-within { width: calc(var(--n) * 64px); }
+.cord-shot {
+  position: absolute; top: 0; left: calc(var(--i) * 10px); width: 56px; height: 40px; padding: 0; border: 0;
+  border-radius: 7px; overflow: hidden; cursor: pointer; background: var(--ink-raise);
+  box-shadow: 0 0 0 0.5px var(--ink-line-2), 0 2px 6px color-mix(in srgb, var(--shade) 40%, transparent);
+  transform: rotate(calc((var(--i) - 2) * 2deg)); z-index: calc(10 - var(--i));
+  transition: left var(--m-small) var(--spring), transform var(--m-small) var(--spring);
+}
+.cord:hover .cord-shot, .cord-stack:focus-within .cord-shot { left: calc(var(--i) * 64px); transform: none; }
+.cord-shot:hover { transform: translateY(-3px) scale(1.06) !important; }
+.cord-shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cord-shelf { display: flex; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.cord-file { display: inline-flex; align-items: center; height: 24px; border-radius: 12px; overflow: hidden;
+  background: color-mix(in srgb, var(--ink-text) 8%, transparent); }
+.cord-file button { display: inline-flex; align-items: center; gap: 5px; height: 100%; padding: 0 8px; border: 0;
+  background: none; cursor: pointer; font: var(--text-xs) var(--sans); color: var(--ink-text); max-width: 180px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cord-file button + button { padding: 0 7px 0 2px; color: var(--ink-faint); }
+@media (prefers-reduced-motion: reduce) { .cord-stack, .cord-shot { transition: none; } }
+.recap {
+  flex: 1 0 100%; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-height: 34px;
+  margin: 0 -2px 0 -8px; padding: 2px 0 2px 8px; border-top: 0.5px solid var(--paper-line);
+  animation: set-in var(--m-small) var(--spring);
+}
+.recap-title { font: 600 var(--text-sm) var(--sans); color: var(--paper-ink); margin-right: 4px; }
+.recap-title i { font-style: normal; font-weight: 400; color: var(--paper-faint); margin-left: 4px; }
+.recap-chip {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border: 0; border-radius: 12px;
+  background: color-mix(in srgb, var(--paper-ink) 7%, transparent); cursor: pointer;
+  font: var(--text-sm) var(--sans); color: var(--paper-ink);
+}
+.recap-chip em { font-style: normal; color: var(--paper-mid); }
+.recap-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--paper-faint); }
+.recap-chip.needs .recap-dot, .recap-chip.yourturn .recap-dot { background: var(--needs); }
+.recap-chip.done .recap-dot { background: var(--good); }
+.recap .grow { flex: 1; }
+
+/* ---- the morph (lib/morph.js) --------------------------------------------- */
+::view-transition-group(sheet) { animation-duration: var(--m-morph); animation-timing-function: var(--spring); }
+::view-transition-old(sheet), ::view-transition-new(sheet) {
+  height: 100%; object-fit: cover; object-position: top left;
+}
+::view-transition-old(sheet) { animation: 100ms linear both vt-out; }
+::view-transition-new(sheet) { animation: 260ms var(--spring) 110ms both vt-in; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--m-small); }
+@keyframes vt-out { to { opacity: 0; } }
+@keyframes vt-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .tile, .tile::before { transition: none; }
+  .tile:hover, .tile:focus-within { transform: none; }
+}

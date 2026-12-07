@@ -1,0 +1,353 @@
+/* The rooms desk (plan/Rooms.jsx, plan/FocusLine.jsx), the only desk:
+   sidebar of rooms, floating top bar + focus line, console as an ask bar (⌘J: a column).
+   Nothing is re-parented (the console holds live sessions): existing panes are re-gridded.
+   Checked in WebKit at 1417px down to 700px. */
+
+/* ---- shared parts: icons, badges, cards, asks, doors ------------------- */
+
+.cx-room-icon {
+  flex: none; display: inline-grid; place-items: center;
+  width: 24px; height: 24px; border-radius: 7px;
+  background: var(--room, var(--accent)); color: var(--on-hue);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--shade) 8%, transparent);
+}
+.cx-room-icon .icon { stroke-width: 2; }
+.cx-badge {
+  flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px;
+  display: inline-grid; place-items: center;
+  background: var(--needs); color: var(--ink); font: 600 var(--text-2xs) var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.cx-icon-btn {
+  flex: none; display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0;
+  border: 0; border-radius: 13px; background: none; color: var(--paper-mid); cursor: pointer;
+}
+.cx-icon-btn:hover { background: color-mix(in srgb, var(--paper-ink) 7%, transparent); color: var(--paper-ink); }
+.cx-nav .grow { flex: 1; }
+
+/* A card opened as a sheet (`card:<id>`): the sheet is its frame and its title. */
+.fv-body > .widget { border: 0; border-radius: 0; background: none; padding: 0; box-shadow: none; }
+.fv-body > .widget > header h2 { display: none; }
+.fv-body > .widget .widget-actions button:not(.pin):not(:disabled) { opacity: 1; }
+.fv-body .task-list { max-height: none; }
+
+/* An ask, compact. */
+.cx-asks {
+  list-style: none; margin: 0 0 16px; padding: 4px 0; border-radius: 14px;
+  background: var(--paper-raise); box-shadow: 0 0 0 0.5px var(--paper-line-2);
+}
+.cx-ask { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; min-width: 0; }
+.cx-ask + .cx-ask { border-top: 0.5px solid var(--paper-line); }
+.cx-ask-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
+.cx-ask-dot.bad { background: var(--bad); }
+.cx-ask.blocking .cx-ask-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--needs) 30%, transparent); }
+.cx-ask-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cx-ask-title { font: 500 var(--text-base) var(--sans); color: var(--paper-ink); overflow-wrap: anywhere; }
+.cx-ask-why { font: var(--text-sm) var(--sans); color: var(--paper-mid); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-ask-acts { flex: none; display: flex; gap: 6px; }
+.cx-ask:not(:has(.cx-ask-dot.bad)) .pbtn.go { border-color: color-mix(in srgb, var(--needs) 60%, transparent); color: var(--needs); }
+.cx-ask .pbtn.ghost { border-color: transparent; background: none; color: var(--paper-mid); }
+.cx-ask .pbtn.ghost.on, .cx-ask .pbtn.ghost:hover { color: var(--paper-ink); border-color: var(--paper-line-2); }
+.cx-later { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+
+/* A room's page. */
+.cx-room { min-height: 0; min-width: 0; overflow: auto; padding: 4px 4px 24px; scrollbar-gutter: stable; }
+.cx-room-head { display: flex; align-items: center; gap: 12px; margin: 4px 0 16px; min-width: 0; }
+.cx-room-head > div { min-width: 0; }
+.cx-room-head .cx-room-icon { width: 38px; height: 38px; border-radius: 10px; }
+.cx-room-head h2 { margin: 0; font: 700 var(--text-2xl) var(--sans); letter-spacing: -0.02em; color: var(--paper-ink); }
+.cx-room-head p { margin: 2px 0 0; font: var(--text-base) var(--sans); color: var(--paper-mid);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A room's door on Today: its name, its badge, its most pressing line. */
+.cx-door {
+  position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px 14px 12px 12px;
+  border: 0; border-radius: 14px; text-align: left; cursor: pointer;
+  background: var(--paper-raise); color: var(--paper-ink);
+  box-shadow: 0 0 0 0.5px var(--paper-line-2), 0 1px 2px color-mix(in srgb, var(--shade) 4%, transparent);
+  transition: box-shadow 160ms, transform 160ms;
+}
+.cx-door:hover { box-shadow: 0 0 0 0.5px var(--paper-line-2), 0 4px 14px color-mix(in srgb, var(--shade) 7%, transparent); }
+.cx-door:active { transform: scale(0.985); }
+.cx-door-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cx-door-name { flex: 1; min-width: 0; font: 600 var(--text-md) var(--sans); letter-spacing: -0.01em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the count sits on the corner, like an app's badge, so the name keeps its width */
+.cx-door .cx-badge { position: absolute; top: -6px; right: -6px; box-shadow: 0 0 0 2px var(--paper); }
+.cx-door-line {
+  font: var(--text-sm)/1.35 var(--sans); color: var(--paper-mid);
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+/* The sidebar. */
+.cx-nav {
+  min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 10px 8px;
+  border-radius: 14px; overflow: auto;
+  background: color-mix(in srgb, var(--paper-ink) 3.5%, var(--paper));
+  box-shadow: inset 0 0 0 0.5px var(--paper-line);
+}
+.cx-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.cx-nav-label { margin: 14px 10px 4px; font: 600 var(--text-xs) var(--sans); color: var(--paper-faint); }
+.cx-nav-item {
+  position: relative; width: 100%; display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 8px;
+  border: 0; border-radius: 8px; background: none; cursor: pointer; text-align: left;
+  font: 500 var(--text-base) var(--sans); color: var(--paper-ink);
+}
+.cx-nav-item:hover { background: color-mix(in srgb, var(--paper-ink) 5%, transparent); }
+.cx-nav-item.on { background: color-mix(in srgb, var(--paper-ink) 9%, transparent); }
+.cx-nav-item .cx-room-icon { width: 22px; height: 22px; border-radius: 6px; }
+.cx-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-nav-item .cx-badge { background: color-mix(in srgb, var(--paper-ink) 12%, transparent); color: var(--paper-ink); }
+.cx-nav-item.on .cx-badge, .cx-nav li:first-child .cx-nav-item[data-room="today"] .cx-badge { background: var(--needs); color: var(--ink); }
+.cx-nav-search {
+  display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; margin-top: 8px;
+  border: 0; border-radius: 8px; cursor: pointer;
+  background: color-mix(in srgb, var(--paper-ink) 5%, transparent);
+  font: var(--text-sm) var(--sans); color: var(--paper-mid);
+}
+.cx-nav-search kbd { margin-left: auto; font: var(--text-2xs) var(--sans); color: var(--paper-faint); }
+
+/* ---- the frame ----------------------------------------------------------
+   --nav-w the sidebar, --top-h the floating bar's height (PlanApp measures
+   it: one line, two with the focus line, more where a narrow window wraps). */
+.plan:not(.console-full) {
+  --nav-w: 208px; --gap: 16px; --under-top: calc(var(--top-h, 48px) + 16px);
+  position: relative; grid-template-rows: minmax(0, 1fr); padding: 12px 14px 14px;
+}
+.plan:not(.console-full) .plan-main {
+  grid-template-columns: var(--nav-w) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-areas: "nav page";
+  column-gap: var(--gap);
+}
+.plan:not(.console-full):has(.plan-stage:not(.peek)) .plan-main {
+  grid-template-columns: var(--nav-w) minmax(0, 1fr) minmax(360px, 36%);
+  grid-template-areas: "nav page work";
+}
+.plan:not(.console-full) .cx-nav { grid-area: nav; }
+.plan:not(.console-full) .cx-room {
+  grid-area: page; padding-top: var(--under-top); padding-bottom: calc(var(--dock-h, 120px) + 24px);
+}
+/* with the console open as a column, nothing floats over the page's foot */
+.plan:not(.console-full):has(.plan-stage:not(.peek)) .cx-room { padding-bottom: 24px; }
+
+/* ---- the floating top bar: the sentence and chips, the focus line under */
+.plan:not(.console-full) .plan-top {
+  position: absolute; z-index: 6; top: 12px; left: calc(14px + var(--nav-w) + var(--gap)); right: 14px;
+  flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 2px;
+  padding: 6px 8px 6px 16px; border-radius: 16px;
+  background: color-mix(in srgb, var(--paper-raise) 78%, transparent);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7); backdrop-filter: blur(22px) saturate(1.7);
+  box-shadow: var(--shadow-pop);
+}
+.plan:not(.console-full) .plan-top .glance { flex: none; flex-wrap: nowrap; min-width: 0; }
+
+.hy-sentence {
+  flex: 1 1 260px; min-width: 0; display: flex; align-items: baseline; gap: 8px; height: 30px; line-height: 30px;
+  font: var(--text-md)/30px var(--sans); color: var(--paper-mid); white-space: nowrap;
+}
+.hy-sentence b { color: var(--paper-ink); font-weight: 600; }
+.hy-day { font: 700 var(--text-lg)/30px var(--sans); letter-spacing: -0.015em; color: var(--paper-ink); flex: none; }
+.hy-sep { color: var(--paper-faint); flex: none; }
+/* the event's name gives way before "in 31 min" does */
+.hy-next { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hy-next:has(b) { min-width: 9em; }
+.hy-when { flex: none; color: var(--paper-ink); }
+
+/* The focus line: the most urgent ask, one at a time (FocusLine.jsx). */
+.hy-focus {
+  flex: 1 0 100%; min-width: 0; display: flex; align-items: center; gap: 10px; height: 34px;
+  margin: 0 -2px 0 -8px; padding: 0 0 0 8px; border-top: 0.5px solid var(--paper-line);
+  font: var(--text-base) var(--sans); color: var(--paper-mid);
+}
+.hy-focus-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--needs); }
+.hy-focus.fix .hy-focus-dot { background: var(--bad); }
+.hy-focus.blocking .hy-focus-dot { animation: pulse 1.4s ease-in-out infinite;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--needs) 30%, transparent); }
+.hy-focus-where {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px 0 4px;
+  border: 0; border-radius: 11px; cursor: pointer;
+  background: color-mix(in srgb, var(--paper-ink) 7%, transparent);
+  font: 600 var(--text-xs) var(--sans); color: var(--paper-ink);
+}
+.hy-focus-where.static { cursor: default; padding-left: 8px; }
+.hy-focus-where:not(.static):hover { background: color-mix(in srgb, var(--paper-ink) 12%, transparent); }
+.hy-focus-where .cx-room-icon { width: 15px; height: 15px; border-radius: 4px; }
+.hy-focus-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hy-focus-text b { color: var(--paper-ink); font-weight: 600; }
+.hy-focus-acts { flex: none; display: flex; align-items: center; gap: 6px; }
+.hy-focus-acts .pbtn { height: 26px; }
+.hy-focus .pbtn.ghost { border-color: transparent; background: none; color: var(--paper-mid); }
+.hy-focus .pbtn.ghost.on, .hy-focus .pbtn.ghost:hover { color: var(--paper-ink); border-color: var(--paper-line-2); }
+.hy-focus-nav { flex: none; display: flex; align-items: center; gap: 2px; padding-left: 4px;
+  border-left: 0.5px solid var(--paper-line); }
+.hy-focus-count { padding: 0 4px 0 6px; font: var(--text-xs) var(--sans); color: var(--paper-faint);
+  font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hy-later-wrap { position: relative; }
+.hy-later {
+  position: absolute; z-index: 20; top: calc(100% + 6px); right: 0; min-width: 200px;
+  display: flex; flex-direction: column; padding: 4px; border-radius: 10px;
+  background: var(--paper-raise); box-shadow: 0 0 0 0.5px var(--paper-line-2), var(--shadow-pop);
+}
+.hy-later button {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 6px 10px; border: 0; border-radius: 6px; background: none; cursor: pointer; text-align: left;
+  font: var(--text-sm) var(--sans); color: var(--paper-ink); white-space: nowrap;
+}
+.hy-later button:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.hy-later-hint { color: var(--paper-faint); font-size: var(--text-xs); }
+
+/* The full-screen console uses styles.css's base .plan rules, which don't know the sidebar or a room page. */
+.plan.console-full :is(.cx-nav, .cx-room) { display: none; }
+
+/* the list lives in the rooms, not a column: shown only as the sheet below */
+.plan:not(.console-full) .plan-side { display: none; }
+
+/* ---- the console ------------------------------------------------------ */
+/* Open (⌘J): a right-hand column, under the floating bar. */
+.plan:not(.console-full) .plan-work { grid-area: work; padding-top: 0; }
+.plan:not(.console-full):not([data-cview="map"]) .plan-stage:not(.peek):not(.full) {
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-areas: "console" "prompt"; padding-top: var(--under-top);
+}
+.plan:not(.console-full):not([data-cview="map"]) .plan-stage:not(.full) > .map-wrap { display: none; }
+/* a document or Claude's view takes the map's place, over the console */
+.plan:not(.console-full):not([data-cview="map"]) .plan-stage:not(.peek):not(.full):is(.viewing, :has(> .doc-stage:not(:empty))) {
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: "map" "console" "prompt";
+}
+/* Folded (default): the dock, bar plus composer in one in-flow stack so a growing composer
+   pushes the bar up. The work column lies over the page and passes clicks through but for the dock. */
+.plan:not(.console-full):has(.plan-stage.peek) .plan-work {
+  grid-area: page; position: relative; z-index: 5; pointer-events: none;
+}
+.plan:not(.console-full) .plan-stage.peek {
+  position: relative; display: flex; flex-direction: column; justify-content: flex-end; align-items: center;
+  gap: 6px; padding: 0 16px 18px;
+}
+.plan:not(.console-full) .plan-stage.peek > :is(.stage-sheet, .prompt-bar, .doc-stage, .view-pane) { pointer-events: auto; }
+.plan:not(.console-full) .plan-stage.peek > :is(.stage-sheet, .prompt-bar) {
+  position: relative; z-index: 4; flex: none; width: min(760px, 100%);
+  box-shadow: var(--shadow-pop);
+}
+.plan:not(.console-full) .plan-stage.peek > .stage-sheet {
+  height: var(--peek-h);
+  /* near-opaque: at 86% a card's text read straight through the bar */
+  background: color-mix(in srgb, var(--ink-raise) 96%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4); backdrop-filter: blur(24px) saturate(1.4);
+}
+.plan:not(.console-full) .plan-stage.peek > .prompt-bar {
+  background: var(--ink-raise); border-radius: var(--r2);
+}
+/* A document or Claude's view opened while folded: a pane over the page, under the top bar, above the dock. */
+.plan:not(.console-full) .plan-stage.peek > :is(.view-pane, .doc-stage:not(:empty)) {
+  position: absolute; z-index: 3; top: var(--under-top); bottom: calc(var(--dock-h, 120px) + 12px); left: 0; right: 0;
+  margin: 0 auto; width: min(980px, calc(100% - 16px)); box-shadow: var(--shadow-pop); border-radius: 12px;
+}
+.plan:not(.console-full) .plan-stage.peek > .doc-stage:empty { display: none; }
+
+/* the map room: the map takes the page, the ask bar floats on it */
+.plan:not(.console-full)[data-cview="map"] .plan-stage.peek > .map-wrap {
+  /* stops above the dock (its measured height), so no node sits under it */
+  position: absolute; inset: 0 0 calc(var(--dock-h, 120px) + 8px) 0; pointer-events: auto; border-radius: 16px;
+}
+.plan:not(.console-full):not([data-cview="map"]) .plan-stage.peek > .map-wrap { display: none; }
+.plan:not(.console-full)[data-cview="map"]:has(.plan-stage:not(.peek)) .plan-work {
+  grid-column: page-start / work-end;
+}
+.plan:not(.console-full)[data-cview="map"] .plan-stage:not(.peek):not(.full) {
+  grid-template-columns: minmax(0, 1fr) minmax(360px, 40%);
+  grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "map console" "map prompt";
+}
+.plan:not(.console-full)[data-cview="map"] .map-wrap { margin-top: calc(var(--top-h, 48px) + 8px); }
+
+/* ---- the ask bar, folded ----------------------------------------------
+   One row, always whole (never hidden until hover, never wrapped): the priority fold
+   (lib/barHost.js) moves the least-needed controls into ⋯ so all stay a click or Tab away.
+   Queued messages, the task strip and attachments belong to the composer under it. */
+.plan-stage.peek .status-bar { padding-left: 12px; padding-right: 6px; }
+/* folded, what it's doing is the point of the bar: controls fold before it does */
+.plan-stage.peek .status-bar .st-action:not(:empty) { min-width: min(240px, 36%); }
+.plan-stage.peek .status-bar[data-cut~="squeeze"] .st-action { min-width: 0; }
+/* the undo toast floats over the dock, not on the composer */
+.plan:not(.console-full):has(.plan-stage.peek) .undo-toast {
+  bottom: calc(var(--dock-h, 120px) + 14px + 12px);   /* 14px: .plan's own bottom padding */
+}
+/* over the full-screen console only the composer stays: above it */
+.plan.console-full .undo-toast { bottom: 84px; }
+/* a turn waiting on you keeps the needs-you edge, so it reads from across the room */
+.plan-stage.peek .stage-sheet.waiting { box-shadow: 0 0 0 1.5px var(--needs), var(--shadow-pop); }
+/* the page fades out under the ask bar (not on the map, which runs to the edge) */
+.plan:not(.console-full):not([data-cview="map"]) .plan-stage.peek::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: -14px; height: 190px; z-index: 2; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--paper) 62%);
+}
+
+/* ---- Today ------------------------------------------------------------ */
+.hy-today { padding-left: 4px; padding-right: 4px; }
+.hy-h { margin: 6px 0 6px; font: 700 var(--text-2xl) var(--sans); letter-spacing: -0.02em; color: var(--paper-ink); }
+.hy-today > .brief-line { margin: 0 0 14px; padding: 0; min-height: 0; }
+.hy-today > .brief-line .brief-text { font-size: var(--text-base); color: var(--paper-mid); }
+.hy-today > :is(.hy-h + .hy-group, .hy-h + .hy-clear) { margin-top: 14px; }
+.hy-sub { margin: 22px 0 10px; font: 600 var(--text-sm) var(--sans); color: var(--paper-mid); }
+.hy-group { margin-bottom: 14px; }
+.hy-group h3 { margin: 0 0 6px; font: 600 var(--text-sm) var(--sans); color: var(--paper-mid); }
+.hy-group .cx-asks { margin: 0; }
+.hy-roomlink {
+  display: inline-flex; align-items: center; gap: 6px; padding: 0; border: 0; background: none; cursor: pointer;
+  font: inherit; color: inherit;
+}
+.hy-roomlink:hover { color: var(--paper-ink); }
+.hy-roomlink .cx-room-icon { width: 16px; height: 16px; border-radius: 4px; }
+.hy-clear { color: var(--paper-mid); font: var(--text-md) var(--sans); }
+.hy-rooms { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+
+/* ---- the sheet: Sources, a left-behind branch -------------------------- */
+/* the column opens only as a sheet, holding the panel, not the list */
+.plan:not(.console-full).side-wide .plan-side {
+  display: flex; position: fixed; z-index: 40; top: calc(var(--top-h, 48px) + 20px); bottom: 96px;
+  left: calc(50% - min(330px, 45vw)); width: min(660px, 90vw);
+  filter: drop-shadow(0 18px 50px color-mix(in srgb, var(--shade) 45%, transparent));
+}
+.plan.side-wide .plan-side > .side-panel { flex: 1; max-height: none; }
+.hy-scrim {
+  position: fixed; inset: 0; z-index: 39;
+  background: color-mix(in srgb, var(--shade) 42%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px);
+}
+
+/* ---- narrow windows ----------------------------------------------------- */
+/* Under 1100px the sidebar folds to its icons (the badges ride on them), and
+   the open console narrows; under 860px the open console takes the page. */
+@media (max-width: 1100px) {
+  .plan:not(.console-full) { --nav-w: 52px; --gap: 12px; }
+  .cx-nav { padding: 10px 6px; align-items: center; }
+  .cx-nav :is(.cx-nav-name, .cx-nav-label, kbd) { display: none; }
+  .cx-nav ul { width: 100%; }
+  .cx-nav-label { display: block; height: 0; margin: 8px 6px; border-top: 0.5px solid var(--paper-line); }
+  .cx-nav-item { justify-content: center; padding: 0; height: 36px; }
+  .cx-nav-item .cx-badge { position: absolute; top: -2px; right: -3px; min-width: 16px; height: 16px;
+    padding: 0 4px; box-shadow: 0 0 0 2px var(--paper); }
+  .cx-nav-search { width: 36px; padding: 0; justify-content: center; }
+  /* the bar keeps the event's name over the weather's high/low */
+  .plan-top :is(.glance-chip.weather .hilo, .glance-chip.pin, .glance-chip.sync) { display: none; }
+  .plan:not(.console-full):has(.plan-stage:not(.peek)) .plan-main {
+    grid-template-columns: var(--nav-w) minmax(0, 1fr) minmax(320px, 44%);
+  }
+}
+@media (max-width: 860px) {
+  .plan:not(.console-full):has(.plan-stage:not(.peek)) .plan-main {
+    grid-template-columns: var(--nav-w) minmax(0, 1fr); grid-template-areas: "nav work";
+  }
+  .plan:not(.console-full):has(.plan-stage:not(.peek)) .cx-room { display: none; }
+  .plan:not(.console-full)[data-cview="map"] .plan-stage:not(.peek):not(.full) {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) auto;
+    grid-template-areas: "map" "console" "prompt";
+  }
+  .hy-focus-why { display: none; }
+  .hy-sentence { flex-basis: 200px; }
+}
+@media (max-width: 700px) {
+  .hy-focus-where { display: none; }
+  .hy-focus-count { display: none; }
+  .hy-focus-nav { border-left: 0; }
+}

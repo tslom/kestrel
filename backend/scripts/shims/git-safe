@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""git safe: the lossless half of the cleanups git_guard blocks. On every console tab's PATH, so `git safe …` runs it.
+
+  git safe cleanup [--dry-run]       delete branches already in the base or pushed, remove clean worktrees,
+                                     list what's left (for the user)
+  git safe delete-branch NAME…       only if its commits are in the base, patch-equivalent there, or pushed
+  git safe remove-worktree PATH…     only if nothing uncommitted and no live session holds it
+  git safe drop-stash SHA|MESSAGE    only if every file it holds is already in the tree or HEAD
+
+Anything that would lose work is refused with the reason. Design: DESIGN.md → "A worktree per dev tab", git safe.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+KESTREL_TAB = re.compile(r"\.claude/worktrees/tab-[0-9a-f]{8}$")
+LOCK_PID = re.compile(r"\bpid (\d+)\b")
+
+
+def git(*args: str, cwd: str | Path | None = None, check: bool = False) -> subprocess.CompletedProcess:
+    r = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
+    if check and r.returncode:
+        sys.exit(f"git safe: git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r
+
+
+def out(*args: str, cwd: str | Path | None = None) -> str:
+    r = git(*args, cwd=cwd)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def main_checkout() -> Path:
+    common = out("rev-parse", "--path-format=absolute", "--git-common-dir")
+    if not common:
+        sys.exit("git safe: not in a git repository")
+    return Path(common).parent
+
+
+def base_branch(repo: Path) -> str:
+    head = out("symbolic-ref", "-q", "--short", "HEAD", cwd=repo)
+    if head:
+        return head
+    remote = out("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD", cwd=repo)
+    return remote.split("/", 1)[-1] if remote else "main"
+
+
+def worktrees(repo: Path) -> list[dict]:
+    trees: list[dict] = []
+    for line in out("worktree", "list", "--porcelain", cwd=repo).splitlines():
+        if line.startswith("worktree "):
+            trees.append({"path": Path(line[9:]), "branch": None, "locked": None, "head": None})
+        elif trees and line.startswith("branch refs/heads/"):
+            trees[-1]["branch"] = line[len("branch refs/heads/"):]
+        elif trees and line.startswith("HEAD "):
+            trees[-1]["head"] = line[5:]
+        elif trees and (line == "locked" or line.startswith("locked ")):
+            trees[-1]["locked"] = line[7:].strip() or "locked"
+    return trees
+
+
+def held(reason: str | None) -> bool:
+    """A lock naming a live pid (a running Claude Code session or agent), or one set by hand, holds."""
+    if reason is None:
+        return False
+    m = LOCK_PID.search(reason)
+    if not m:
+        return True
+    try:
+        os.kill(int(m.group(1)), 0)
+    except ProcessLookupError:
+        return False
+    except (PermissionError, OverflowError):
+        return True
+    return True
+
+
+def why_not_lossless(rev: str, base: str, repo: Path) -> str | None:
+    """None when every commit of `rev` survives elsewhere; else what would be lost."""
+    bases = [b for b in dict.fromkeys([base, "main", "master"])
+             if out("rev-parse", "--verify", "-q", f"refs/heads/{b}", cwd=repo)]
+    for b in bases:
+        if git("merge-base", "--is-ancestor", rev, b, cwd=repo).returncode == 0:
+            return None
+        cherry = out("cherry", b, rev, cwd=repo).splitlines()
+        if cherry and all(c.startswith("-") for c in cherry):
+            return None
+    if out("for-each-ref", "--contains", rev, "--format=%(refname)", "refs/remotes", cwd=repo):
+        return None
+    cherry = out("cherry", base, rev, cwd=repo).splitlines()
+    n = sum(1 for c in cherry if c.startswith("+")) or out("rev-list", "--count", f"{base}..{rev}", cwd=repo)
+    return f"{n} commit(s) not in {base} and not pushed"
+
+
+def dirty(path: Path) -> list[str]:
+    return out("--no-optional-locks", "status", "--porcelain", cwd=path).splitlines()
+
+
+def delete_branch(repo: Path, base: str, name: str, dry: bool = False) -> str | None:
+    checked_out = {t["branch"] for t in worktrees(repo)}
+    if name == base or name in checked_out:
+        return f"{name}: checked out in a worktree (or the base); remove that worktree first"
+    if not out("rev-parse", "--verify", "-q", f"refs/heads/{name}", cwd=repo):
+        return f"{name}: no such branch"
+    reason = why_not_lossless(name, base, repo)
+    if reason:
+        return f"{name}: {reason}; left for the user"
+    if not dry:
+        git("branch", "-D", name, cwd=repo, check=True)
+    print(f"{'would delete' if dry else 'deleted'} branch {name}")
+    return None
+
+
+def remove_worktree(repo: Path, base: str, path: Path, dry: bool = False) -> str | None:
+    tree = next((t for t in worktrees(repo) if t["path"].resolve() == path.resolve()), None)
+    if tree is None or tree["path"].resolve() == repo.resolve():
+        return f"{path}: not a linked worktree of {repo}"
+    if held(tree["locked"]):
+        return f"{path}: held by a live session ({tree['locked']})"
+    changes = dirty(path) if path.is_dir() else []
+    if changes:
+        return f"{path}: {len(changes)} uncommitted file(s), e.g. {changes[0][3:]}; left for the user"
+    if tree["branch"] is None and tree["head"]:
+        reason = why_not_lossless(tree["head"], base, repo)
+        if reason:
+            return f"{path}: detached HEAD with {reason}; left for the user"
+    if not dry:
+        if tree["locked"]:
+            git("worktree", "unlock", str(path), cwd=repo)
+        git("worktree", "remove", str(path), cwd=repo, check=True)
+    print(f"{'would remove' if dry else 'removed'} worktree {path}"
+          + (f" (branch {tree['branch']} kept)" if tree["branch"] else ""))
+    return None
+
+
+def blob(spec: str, repo: Path) -> str:
+    return out("rev-parse", "-q", "--verify", spec, cwd=repo)
+
+
+def drop_stash(repo: Path, which: str) -> str | None:
+    entries = [ln.split(" ", 2) for ln in out("stash", "list", "--format=%H %gd %gs", cwd=repo).splitlines()]
+    match = [e for e in entries if e[0].startswith(which) or (len(e) > 2 and which in e[2])]
+    if len(match) != 1:
+        return f"{which}: matches {len(match)} stash entries; give its SHA (git stash list --format='%H %gs')"
+    sha = match[0][0]
+    tree_root = Path(out("rev-parse", "--show-toplevel") or repo)
+    untracked = blob(f"{sha}^3", repo)
+    paths = out("stash", "show", "--name-only", "--include-untracked", sha, cwd=repo).splitlines()
+    lost = []
+    for p in paths:
+        stashed = blob(f"{sha}:{p}", repo) or (blob(f"{untracked}:{p}", repo) if untracked else "")
+        wt = tree_root / p
+        here = out("hash-object", str(wt)) if wt.is_file() else ""
+        if stashed not in (here, blob(f"HEAD:{p}", repo)):
+            lost.append(p)
+    if lost:
+        return f"stash {sha[:9]}: {len(lost)} file(s) differ from the tree and HEAD (e.g. {lost[0]}); apply it first"
+    ref = next(e[1] for e in (ln.split(" ", 2) for ln in
+                              out("stash", "list", "--format=%H %gd", cwd=repo).splitlines()) if e[0] == sha)
+    git("stash", "drop", "-q", ref, cwd=repo, check=True)
+    print(f"dropped stash {sha[:9]} ({len(paths)} file(s), all already in the tree or HEAD)")
+    return None
+
+
+def cleanup(repo: Path, base: str, dry: bool) -> int:
+    if not dry:
+        git("worktree", "prune", cwd=repo)
+    here = Path(out("rev-parse", "--show-toplevel") or ".").resolve()
+    left = []
+    scratch = [(repo / ".claude" / "worktrees").resolve(), Path("/private/tmp"),
+               Path(os.environ.get("TMPDIR") or "/tmp").resolve()]
+    for t in worktrees(repo)[1:]:
+        path = t["path"].resolve()
+        if path == here or KESTREL_TAB.search(str(t["path"])):
+            continue
+        if not any(path.is_relative_to(s) for s in scratch):
+            left.append(f"{t['path']}: a worktree made by hand outside .claude/worktrees; not touched")
+            continue
+        refusal = remove_worktree(repo, base, t["path"], dry)
+        if refusal:
+            left.append(refusal)
+    in_use = {t["branch"] for t in worktrees(repo)}
+    for name in out("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=repo).splitlines():
+        if name == base or name in in_use:
+            continue
+        refusal = delete_branch(repo, base, name, dry)
+        if refusal:
+            left.append(refusal)
+    stashes = out("stash", "list", cwd=repo).splitlines()
+    if stashes:
+        left.append(f"{len(stashes)} stash entr{'y' if len(stashes) == 1 else 'ies'} "
+                    "(git safe drop-stash SHA drops one already applied)")
+    print("\nLeft for the user:" if left else "\nNothing left to clean.")
+    for line in left:
+        print(f"  {line}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        return 0
+    repo = main_checkout()
+    base = base_branch(repo)
+    cmd, args = argv[0], argv[1:]
+    dry = "--dry-run" in args
+    args = [a for a in args if a != "--dry-run"]
+    if cmd == "cleanup":
+        return cleanup(repo, base, dry)
+    if cmd in ("delete-branch", "remove-worktree", "drop-stash") and args:
+        if cmd == "delete-branch":
+            refusals = [delete_branch(repo, base, a, dry) for a in args]
+        elif cmd == "remove-worktree":
+            refusals = [remove_worktree(repo, base, Path(a).expanduser(), dry) for a in args]
+        else:
+            refusals = [drop_stash(repo, args[0])]
+        for r in filter(None, refusals):
+            print(f"refused: {r}", file=sys.stderr)
+        return 1 if any(refusals) else 0
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

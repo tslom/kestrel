@@ -1,0 +1,3 @@
+#!/bin/sh
+# `python` for tabs whose PATH has only python3 (macOS has no python); a venv's own python comes first on PATH.
+exec python3 "$@"

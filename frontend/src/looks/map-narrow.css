@@ -1,0 +1,10 @@
+/* Map narrow: a fixed 360px map column beside the console, from a 680px work column.
+   Not while a document or Claude's view holds the map's place (a PDF in 360px is
+   unreadable); peek and full keep their own layouts. */
+@container work (min-width: 680px) {
+  :root[data-look="map-narrow"] .plan-stage:not(.peek):not(.full):not(.viewing):not(:has(> .doc-stage:not(:empty))) {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-areas: "console map" "prompt map";
+  }
+}

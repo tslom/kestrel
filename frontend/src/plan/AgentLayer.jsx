@@ -1,0 +1,171 @@
+import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useLook } from "../lib/look.js";
+import { toolLabel } from "./StatusBar.jsx";
+import { roomOf } from "./Rooms.jsx";
+import { CARD_NAME } from "../widgets/cards.js";
+import "./agents.css";
+
+// The agent visualizer (look lab round 5, #46; Orbs default, or Off via data-agents): each
+// working tab and live subagent moves around the UI to what it touches. Its current call's map node
+// (lib/turn.js nodeFor) resolves to a place, best first: the card [data-card] (room page, tile, map
+// node), an ask row [data-ask-card], its room's tile / sidebar entry [data-room-door] / [data-room],
+// the vault → Notes [data-room=vault], else the console's ask bar. Writes also ring the element.
+// Fixed elements positioned from the DOM on a slow loop (no render per frame; the glide is a CSS
+// transition). A replay (look lab) plays through the same path, one call a second.
+
+// The replay lives in a module store (the look lab starts it; plain-interval clock): no effect needed here.
+// { title, calls, at, paused } | null
+let replayState = null;
+let replayClock = 0;
+const replaySubs = new Set();
+function setReplayState(next) {
+  replayState = typeof next === "function" ? next(replayState) : next;
+  const run = replayState && !replayState.paused;
+  if (run && !replayClock) {
+    replayClock = setInterval(() => setReplayState((r) => (!r ? r
+      : r.at + 1 >= r.calls.length ? null : { ...r, at: r.at + 1 })), STEP_MS);
+  } else if (!run && replayClock) { clearInterval(replayClock); replayClock = 0; }
+  replaySubs.forEach((f) => f());
+}
+export function startReplay(title, calls) { setReplayState({ title, calls, at: 0, paused: false }); }
+const subscribeReplay = (f) => { replaySubs.add(f); return () => replaySubs.delete(f); };
+const WRITE = /(create|update|delete|remove|add|draft|send|set_|check|log|move|complete|done|Edit|Write|NotebookEdit)/i;
+const HUES = ["cyan", "orange", "purple", "green", "pink", "yellow"].map((h) => `var(--sys-${h})`);
+const STEP_MS = 1100;
+
+const tabName = (t, i) => (t.profile === "dev" ? `dev · ${(t.project || "").split("/").pop()}`
+  : t.title ? t.title.slice(0, 28) : `tab ${i + 1}`);
+
+function liveAgents(trace, tabs) {
+  const out = [];
+  tabs.forEach((tab, i) => {
+    const t = trace.tabs?.[tab.id];
+    if (!t?.running) return;
+    const calls = t.calls || [];
+    const own = [...calls].reverse().find((c) => !c.parent && c.node);
+    if (own) out.push({ key: tab.id, hue: HUES[i % HUES.length], name: tabName(tab, i), node: own.node,
+                        call: own, live: own.state === "live", waiting: !!t.waiting, dev: tab.profile === "dev" });
+    const subs = new Map();
+    for (const c of calls) if (c.parent && c.node && c.state === "live") subs.set(c.parent, c);
+    [...subs].forEach(([p, c], k) => out.push({ key: `${tab.id}:${p}`, hue: HUES[(i + k + 2) % HUES.length],
+      name: `${tabName(tab, i)} · subagent`, node: c.node, call: c, live: true, sub: true }));
+  });
+  return out;
+}
+
+const visible = (el) => {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+};
+const firstVisible = (sel) => [...document.querySelectorAll(sel)].find(visible) || null;
+
+// A query against app.db names its table, most of which are a card's: "db" sharpens to what was read.
+const TABLE_CARD = [[/\b(tasks)\b/, "tasks"], [/\b(habits|checkins)\b/, "habits"], [/\b(list_items|lists)\b/, "lists"],
+  [/\b(debts|beers)\b/, "debts"], [/\b(expenses)\b/, "expenses"], [/\b(watchlist)\w*/, "watchlist"],
+  [/\b(packages|trips)\b/, "travel"], [/\b(brain_\w+)/, "brain"], [/\b(food_\w+|meals)\b/, "food"]];
+export function sharpen(node, detail = "") {
+  if (node !== "db") return node;
+  // `python -m app.providers tasks`: not a provider, but plainly the card
+  const named = /app\.providers\s+(\w+)/.exec(detail)?.[1];
+  if (named && CARD_NAME[named]) return named;
+  const sql = /\b(?:from|into|update|join)\s+(\w+)/i.exec(detail)?.[1] || "";
+  return TABLE_CARD.find(([re]) => re.test(sql))?.[1] || node;
+}
+
+function targetFor(node) {
+  if (!node) return null;
+  // the card (or an ask row of its), then its room's tile on the page, then the sidebar
+  const card = firstVisible(`[data-card="${node}"]`) || firstVisible(`[data-ask-card="${node}"]`);
+  if (card) return card;
+  const room = node === "vault" ? "vault" : roomOf(node);
+  if (room) {
+    const spot = firstVisible(`[data-room-door="${room}"]`) || firstVisible(`[data-room="${room}"]`);
+    if (spot) return spot;
+  }
+  return firstVisible(".stage-sheet .status-bar") || firstVisible(".prompt-bar");
+}
+
+const clampX = (x) => Math.max(8, Math.min(innerWidth - 8, x));
+const clampY = (y) => Math.max(8, Math.min(innerHeight - 8, y));
+
+export default function AgentLayer({ trace, tabs }) {
+  const { agents: style } = useLook();
+  const replay = useSyncExternalStore(subscribeReplay, () => replayState);
+  const setReplay = setReplayState;
+  const layer = useRef(null);
+
+  const agents = style === "off" ? [] : liveAgents(trace, tabs);
+  if (replay && style !== "off") {
+    const c = replay.calls[replay.at];
+    agents.push({ key: "replay", hue: HUES[0], name: `replay · ${replay.title}`, node: c.node, call: c, live: true });
+  }
+  for (const a of agents) a.node = sharpen(a.node, a.call?.detail);
+  const sig = agents.map((a) => `${a.key}>${a.node}`).join(" ");
+
+  // Read targets off the DOM on a slow loop while any are out (room change/scroll moves them); write straight to style.
+  useEffect(() => {
+    if (!sig) return undefined;
+    let raf = 0, last = 0;
+    const place = (ms) => {
+      raf = requestAnimationFrame(place);
+      if (ms - last < 120) return;
+      last = ms;
+      const els = layer.current?.querySelectorAll("[data-agent]") || [];
+      els.forEach((el, k) => {
+        const target = targetFor(el.dataset.node);
+        if (!target) return;
+        const r = target.getBoundingClientRect();
+        const x = clampX(r.right - 18 - k * 20);
+        const y = clampY(r.top + 16 + k * 4);
+        const at = `translate(${x.toFixed(0)}px, ${y.toFixed(0)}px)`;
+        el.style.transform = at;
+        // near the right edge the label flips left (the open console's bar is there)
+        el.classList.toggle("flip", x > innerWidth - 290);
+        layer.current.querySelectorAll(`[data-trail="${el.dataset.agent}"]`).forEach((t) => { t.style.transform = at; });
+        const ring = el.nextElementSibling;
+        if (ring?.classList.contains("agent-ring")) {
+          Object.assign(ring.style, { left: `${r.left - 3}px`, top: `${r.top - 3}px`,
+                                      width: `${r.width + 6}px`, height: `${r.height + 6}px` });
+        }
+      });
+    };
+    raf = requestAnimationFrame(place);
+    return () => cancelAnimationFrame(raf);
+  }, [sig]);
+
+  if (style === "off" || (!agents.length && !replay)) return null;
+  return (
+    <>
+    <div className={`agent-layer ${style}`} ref={layer} aria-hidden="true">
+      {agents.map((a) => {
+        const write = WRITE.test(a.call?.name || "");
+        const label = `${toolLabel(a.call?.name || "")}${a.call?.detail ? ` · ${a.call.detail}` : ""}`;
+        return [
+          // comet trail: same point, slower transitions
+          ...[1, 2, 3].map((n) => (
+            <div key={`${a.key}-t${n}`} className={`ag-trail t${n}`} data-trail={a.key} style={{ "--hue": a.hue }} />
+          )),
+          <div key={a.key} data-agent={a.key} data-node={a.node}
+            className={`cx-agent ${style}${write ? " write" : ""}${a.waiting ? " waiting" : ""}${a.sub ? " sub" : ""}`}
+            style={{ "--hue": a.hue }}>
+            <span className="ag-orb" />
+            <span className="ag-tag"><b>{a.name}</b><span className="ag-what">{label}</span></span>
+          </div>,
+          write ? <div key={`${a.key}-ring`} className="agent-ring" style={{ "--hue": a.hue }} /> : null,
+        ];
+      })}
+    </div>
+      {replay && (
+        <div className="ag-replay" role="status">
+          <span className="ag-replay-dot" />
+          <span className="ag-replay-what">Replaying <b>{replay.title}</b> · {replay.at + 1}/{replay.calls.length}</span>
+          <button onClick={() => setReplay((r) => r && { ...r, paused: !r.paused })}>{replay.paused ? "Play" : "Pause"}</button>
+          <button onClick={() => setReplay((r) => r && { ...r, at: Math.max(0, r.at - 1), paused: true })}>‹</button>
+          <button onClick={() => setReplay((r) => r && { ...r, at: Math.min(r.calls.length - 1, r.at + 1), paused: true })}>›</button>
+          <button onClick={() => setReplay(null)} aria-label="Stop the replay">×</button>
+        </div>
+      )}
+    </>
+  );
+}

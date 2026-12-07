@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""timeout [-s SIG] [-k DUR] DURATION COMMAND [ARG]...: GNU timeout's common form, since macOS ships none.
+
+On a console tab's PATH via CLAUDE_ENV_FILE (console_worktree.env_script). Exits 124 on timeout,
+125 on bad usage, 126/127 when the command can't run, else the command's status.
+"""
+
+import os
+import signal
+import subprocess
+import sys
+
+UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def duration(text: str) -> float:
+    unit = UNITS.get(text[-1:], None)
+    return float(text[:-1]) * unit if unit else float(text)
+
+
+def usage(msg: str) -> "None":
+    sys.stderr.write(f"timeout: {msg}\nusage: timeout [-s SIG] [-k DUR] DURATION COMMAND [ARG]...\n")
+    sys.exit(125)
+
+
+def signum(text: str) -> int:
+    if text.isdigit():
+        return int(text)
+    sig = getattr(signal, "SIG" + text.upper().removeprefix("SIG"), None)
+    if not isinstance(sig, signal.Signals):
+        usage(f"unknown signal {text!r}")
+    return sig
+
+
+def parse(argv: list[str]) -> tuple[int, float, float, list[str]]:
+    sig, kill_after, args = signal.SIGTERM, 0.0, list(argv)
+    while args and args[0].startswith("-") and args[0] != "-":
+        opt = args.pop(0)
+        if opt == "--":
+            break
+        name, eq, val = opt.partition("=")
+        if name in ("-s", "--signal", "-k", "--kill-after") and not eq:
+            if not args:
+                usage(f"{name} needs a value")
+            val = args.pop(0)
+        elif name[:2] in ("-s", "-k") and len(name) > 2 and not name.startswith("--"):
+            name, val = name[:2], name[2:]
+        if name in ("-s", "--signal"):
+            sig = signum(val)
+        elif name in ("-k", "--kill-after"):
+            kill_after = duration(val)
+        elif name not in ("--foreground", "--preserve-status", "-v", "--verbose"):
+            usage(f"unknown option {opt!r}")
+    if len(args) < 2:
+        usage("needs a duration and a command")
+    try:
+        limit = duration(args[0])
+    except ValueError:
+        usage(f"invalid duration {args[0]!r}")
+    return sig, limit, kill_after, args[1:]
+
+
+def main() -> int:
+    sig, limit, kill_after, cmd = parse(sys.argv[1:])
+    try:
+        # Own process group, so the signal reaches what the command spawned (npm → node).
+        proc = subprocess.Popen(cmd, preexec_fn=os.setpgrp)
+    except FileNotFoundError:
+        sys.stderr.write(f"timeout: {cmd[0]}: command not found\n")
+        return 127
+    except PermissionError:
+        sys.stderr.write(f"timeout: {cmd[0]}: permission denied\n")
+        return 126
+    try:
+        code = proc.wait(timeout=limit or None)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, sig)
+        try:
+            proc.wait(timeout=kill_after or None)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+        return 124
+    return 128 - code if code < 0 else code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
